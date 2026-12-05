@@ -1,0 +1,46 @@
+name: Publish Release (v1.0.7-ios)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build workflow run ID (leave empty to use the latest successful Build unsigned IPA run)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download unsigned IPA artifact
+        run: |
+          if [ -n "${{ inputs.run_id }}" ]; then
+            RUN_ID="${{ inputs.run_id }}"
+          else
+            RUN_ID=$(gh run list --workflow build-ipa.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          echo "Using build run id: $RUN_ID"
+          test -n "$RUN_ID" || { echo "No successful Build unsigned IPA run found."; exit 1; }
+          gh run download "$RUN_ID" -n reloc-unsigned-ipa -D ./dist
+          ls -lh ./dist/
+          shasum -a 256 ./dist/Reloc-unsigned.ipa
+
+      - name: Create Release v1.0.7-ios
+        run: |
+          if gh release view v1.0.7-ios >/dev/null 2>&1; then
+            echo "Release v1.0.7-ios already exists; deleting it so this run can recreate it."
+            gh release delete v1.0.7-ios -y --cleanup-tag
+          fi
+          gh release create v1.0.7-ios --target main --title "Reloc v1.0.7 — iOS 未签名 IPA" --notes "由 888hcf-spec/Reloc 的 GitHub Actions 编出，未签名，需用全能签自行签名安装，免费签名 7 天有效。
+
+MFi 凭据（certificate.p7b / identity.pk8）不在仓库里，真机上虚拟定位能不能生效需实测。" ./dist/Reloc-unsigned.ipa
