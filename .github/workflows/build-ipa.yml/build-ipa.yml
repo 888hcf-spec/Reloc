@@ -1,0 +1,64 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Check MFi credentials (expected to be absent)
+        run: |
+          echo "== Reloc/Resources/MFi contents =="
+          ls -la Reloc/Resources/MFi/ || true
+          if [ -f Reloc/Resources/MFi/certificate.p7b ] || [ -f Reloc/Resources/MFi/identity.pk8 ]; then
+            echo "MFi credentials present."
+          else
+            echo "WARNING: MFi credentials certificate.p7b / identity.pk8 are NOT in the repo (only .gitkeep). Location features that need MFi-v3 may not work on a real device; this must be verified on device."
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build -project Reloc.xcodeproj -scheme Reloc -configuration Release -sdk iphoneos -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/build.log
+
+      - name: Check build log for missing MFi credential warnings/errors
+        if: always()
+        run: |
+          echo "== MFi-related lines in build log (if any) =="
+          grep -i -E "mfi|certificate\.p7b|identity\.pk8" build/build.log || echo "No MFi / certificate.p7b / identity.pk8 warnings or errors found in the build log."
+          echo "== Errors / warnings summary =="
+          grep -i -E "error:|warning:" build/build.log | head -n 100 || true
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          ditto build/DerivedData/Build/Products/Release-iphoneos/Reloc.app build/Payload/Reloc.app
+          (cd build && zip -qr Reloc-unsigned.ipa Payload)
+          ls -lh build/Reloc-unsigned.ipa
+          shasum -a 256 build/Reloc-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reloc-unsigned-ipa
+          path: build/Reloc-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+# end of workflow
